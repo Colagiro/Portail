@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Portail</title>
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5/dist/mqtt.min.js"></script>
+<style>
+  body{font-family:sans-serif;background:#1b1f24;color:#eee;margin:0;display:flex;flex-direction:column;align-items:center;min-height:100vh}
+  h1{font-size:20px;margin:16px 0 4px}
+  #dispo{font-size:14px;margin-bottom:10px}
+  #ecran{font-size:34px;letter-spacing:10px;height:44px;margin:8px 0}
+  #msg{height:28px;font-size:18px;margin-bottom:10px}
+  .clavier{display:grid;grid-template-columns:repeat(3,80px);gap:12px}
+  .clavier button{height:80px;font-size:28px;border:0;border-radius:50%;background:#333a44;color:#fff}
+  .clavier button:active{background:#556}
+  #ok{background:#2a6}#eff{background:#a33}
+  #regl{position:fixed;top:10px;right:12px;background:none;border:0;color:#888;font-size:22px}
+  #form{display:none;padding:16px;max-width:360px;width:100%;box-sizing:border-box}
+  #form input{width:100%;padding:10px;margin:4px 0 10px;font-size:16px;box-sizing:border-box}
+  #form button{width:100%;padding:12px;font-size:16px;background:#2a6;color:#fff;border:0;border-radius:6px}
+</style>
+</head>
+<body>
+<button id="regl" title="Réglages">⚙</button>
+<div id="main" style="display:flex;flex-direction:column;align-items:center">
+  <h1>Portail</h1>
+  <div id="dispo">Connexion…</div>
+  <div id="ecran"></div>
+  <div id="msg"></div>
+  <div class="clavier">
+    <button>1</button><button>2</button><button>3</button>
+    <button>4</button><button>5</button><button>6</button>
+    <button>7</button><button>8</button><button>9</button>
+    <button id="eff">C</button><button>0</button><button id="ok">OK</button>
+  </div>
+</div>
+<div id="form">
+  <h2>Réglages</h2>
+  Serveur MQTT<input autocomplete="off" id="f_h" placeholder="u8a42974.aka.eu-central-1.emqxsl.com">
+  Port WebSocket<input autocomplete="off" id="f_w" value="8084">
+  Utilisateur<input autocomplete="off" id="f_u">
+  Mot de passe<input autocomplete="off" id="f_p" type="password">
+  Topic<input autocomplete="off" id="f_t" placeholder="portail/maison">
+  <button id="f_ok">Enregistrer</button>
+</div>
+<script>
+// ================= RÉGLAGES À REMPLIR =================
+// Si "h" est rempli ici, ces valeurs sont utilisées en priorité
+// (pratique pour un fichier ouvert directement depuis le PC).
+const PARAMS = {
+  h: "",               // adresse EMQX, ex. "xxxxx.aka.eu-central-1.emqxsl.com" (sans wss://)
+  w: "8084",           // port WebSocket TLS
+  u: "colagiro",               // utilisateur EMQX
+  p: "",               // mot de passe EMQX
+  t: "portail/maison"  // topic (le même que sur le Pico)
+};
+// ======================================================
+
+// Sinon : lien du type index.html#h=serveur&u=util&p=motdepasse&t=portail/ami1
+// Ils sont mémorisés dans le navigateur puis retirés de l'adresse.
+function lireStock(){try{return JSON.parse(localStorage.getItem("portail")||"null")}catch(e){return null}}
+if (typeof mqtt === "undefined") alert("Bibliothèque MQTT non chargée : vérifiez la connexion Internet.");
+function ecrireStock(c){try{localStorage.setItem("portail",JSON.stringify(c))}catch(e){}}
+
+let cfg = lireStock();
+if (location.hash.length > 1) {
+  const p = new URLSearchParams(location.hash.slice(1));
+  cfg = {h:p.get("h"), w:p.get("w")||"8084", u:p.get("u"), p:p.get("p"), t:p.get("t")};
+  ecrireStock(cfg);
+  history.replaceState(null, "", location.pathname);
+}
+if (PARAMS.h.trim()) cfg = Object.assign({}, PARAMS);
+
+const $ = id => document.getElementById(id);
+let code = "", client = null;
+
+function afficherForm(){
+  $("main").style.display="none"; $("form").style.display="block";
+  if (cfg){ $("f_h").value=cfg.h||""; $("f_w").value=cfg.w||"8084"; $("f_u").value=cfg.u||""; $("f_t").value=cfg.t||""; }
+}
+$("regl").onclick = () => {
+  if ($("form").style.display === "block" && cfg && cfg.h) {
+    $("form").style.display="none"; $("main").style.display="flex";
+  } else afficherForm();
+};
+$("f_ok").onclick = () => {
+  const ancien = cfg || {};
+  cfg = {h:$("f_h").value.trim(), w:$("f_w").value.trim()||"8084", u:$("f_u").value.trim(),
+         p:$("f_p").value || ancien.p || "", t:$("f_t").value.trim()};
+  ecrireStock(cfg);
+  $("form").style.display="none"; $("main").style.display="flex";
+  if (client) client.end(true);
+  $("dispo").textContent = "Connexion…";
+  connecter();
+};
+
+function message(txt, couleur){ $("msg").textContent = txt; $("msg").style.color = couleur || "#eee"; }
+
+function connecter(){
+  if (typeof mqtt === "undefined") { $("dispo").textContent = "🔴 Bibliothèque MQTT absente"; return; }
+  // nettoie l'adresse : retire wss://, mqtts://, https://, un port ou un chemin collés par erreur
+  const hote = (cfg.h || "").trim().replace(/^[a-z]+:\/\//i, "").replace(/[:\/].*$/, "")
+                .replace(/[^a-zA-Z0-9.\-]/g, "");              // retire espaces et caractères invisibles
+  const port = String(cfg.w || "8084").replace(/[^0-9]/g, "") || "8084";
+  const url = `wss://${hote}:${port}/mqtt`;
+  $("dispo").textContent = "Connexion à " + url + "…";
+  try {
+    client = mqtt.connect(url, {
+      username: cfg.u, password: cfg.p, reconnectPeriod: 5000, connectTimeout: 10000,
+      clientId: "page-" + Math.random().toString(16).slice(2, 10)
+    });
+  } catch (e) {
+    $("dispo").textContent = "🔴 Erreur : " + e.message + " — " + url; return;
+  }
+  client.on("connect", () => {
+    $("dispo").textContent = "🟡 Serveur OK, attente du portail…";
+    client.subscribe([cfg.t + "/etat", cfg.t + "/dispo"]);
+  });
+  client.on("reconnect", () => { $("dispo").textContent = "🔄 Nouvelle tentative : " + url; });
+  client.on("close", () => { if (!client.connected) $("dispo").textContent = "🔴 Serveur injoignable : " + url; });
+  client.on("error", e => { $("dispo").textContent = "🔴 " + e.message; });
+  client.on("message", (topic, payload) => {
+    const v = payload.toString();
+    if (topic.endsWith("/dispo")) {
+      $("dispo").textContent = v === "en_ligne" ? "🟢 Portail en ligne" : "🔴 Portail hors ligne";
+    } else if (v === "ouvert") message("✓ Portail actionné", "#4c4");
+    else if (v === "code_faux") message("Code faux", "#e55");
+    else if (v === "bloque") message("Bloqué 5 minutes", "#e95");
+  });
+}
+
+document.querySelectorAll(".clavier button").forEach(b => b.onclick = () => {
+  const t = b.textContent;
+  if (t === "C") code = "";
+  else if (t === "OK") {
+    if (!code) return;
+    if (client && client.connected) {
+      client.publish(cfg.t + "/cmd", JSON.stringify({code}));
+      message("Envoi…");
+    } else message("Pas de connexion", "#e55");
+    code = "";
+  } else if (code.length < 8) code += t;
+  $("ecran").textContent = "●".repeat(code.length);
+});
+
+if (!cfg || !cfg.h || !cfg.t) afficherForm(); else connecter();
+</script>
+</body>
+</html>
