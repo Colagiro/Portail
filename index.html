@@ -79,7 +79,7 @@ let code = "", client = null;
 
 function afficherForm(){
   $("main").style.display="none"; $("form").style.display="block";
-  if (cfg){ $("f_h").value=cfg.h||""; $("f_w").value=cfg.w||"8084"; $("f_u").value=cfg.u||""; $("f_t").value=cfg.t||""; }
+  if (cfg){ $("f_h").value=cfg.h||""; $("f_w").value=cfg.w||"8084"; $("f_u").value=cfg.u||""; $("f_t").value=cfg.t||"portail/maison"; }
 }
 $("regl").onclick = () => {
   if ($("form").style.display === "block" && cfg && cfg.h) {
@@ -89,7 +89,7 @@ $("regl").onclick = () => {
 $("f_ok").onclick = () => {
   const ancien = cfg || {};
   cfg = {h:$("f_h").value.trim(), w:$("f_w").value.trim()||"8084", u:$("f_u").value.trim(),
-         p:$("f_p").value || ancien.p || "", t:$("f_t").value.trim()};
+         p:$("f_p").value || ancien.p || "", t:$("f_t").value.trim()||"portail/maison"};
   ecrireStock(cfg);
   $("form").style.display="none"; $("main").style.display="flex";
   if (client) client.end(true);
