@@ -18,12 +18,12 @@
   .clavier button:active{background:#556}
   #ok{background:#2a6}#eff{background:#a33}
   #regl{position:fixed;top:10px;right:12px;background:none;border:0;color:#888;font-size:22px}
-  #adm{position:fixed;top:10px;left:12px;background:none;border:0;color:#888;font-size:22px}
-  #form,#admin{display:none;padding:16px;max-width:360px;width:100%;box-sizing:border-box}
+  #form,#admin{display:none;padding:0 16px 16px;max-width:360px;width:100%;box-sizing:border-box}
   #form input,#admin input{width:100%;padding:10px;margin:4px 0 10px;font-size:16px;box-sizing:border-box}
   #form button,#admin button{width:100%;padding:12px;font-size:16px;background:#2a6;color:#fff;border:0;border-radius:6px}
-  #admin h3{font-size:16px;margin:18px 0 6px;border-top:1px solid #444;padding-top:14px}
-  #admin button.sec{background:#445}
+  #admin h3,#form h3{font-size:16px;margin:18px 0 6px;border-top:1px solid #444;padding-top:14px}
+  #admin button.sec{background:#445;margin-top:16px}
+  .note{font-size:13px;color:#999}
   #a_msg{min-height:22px;margin:8px 0}
   #a_noms{list-style:none;padding:0;margin:0}
   #a_noms li{display:flex;align-items:center;justify-content:space-between;background:#262b33;border-radius:6px;padding:6px 10px;margin:4px 0}
@@ -32,7 +32,6 @@
 </head>
 <body>
 <button id="regl" title="Réglages">⚙</button>
-<button id="adm" title="Gestion des codes">🔑</button>
 <div id="main" style="display:flex;flex-direction:column;align-items:center">
   <h1>Portail</h1>
   <div id="dispo">Connexion…</div>
@@ -46,30 +45,25 @@
   </div>
 </div>
 <div id="form">
-  <h2>Réglages</h2>
+  <h2 id="titre_admin">Administration</h2>
+  <h3>Connexion au serveur (ce téléphone)</h3>
   Serveur MQTT<input autocomplete="off" id="f_h" placeholder="xxxxxx.aka.eu-central-1.emqxsl.com">
   Port WebSocket<input autocomplete="off" id="f_w" value="8084">
   Utilisateur<input autocomplete="off" id="f_u">
   Mot de passe<input autocomplete="off" id="f_p" type="password">
   Topic<input autocomplete="off" id="f_t" placeholder="portail/maison">
-  <button id="f_ok">Enregistrer</button>
+  <button id="f_ok">Enregistrer la connexion</button>
 </div>
 <div id="admin">
-  <h2>Gestion des codes</h2>
-  Code administrateur<input autocomplete="off" id="a_code" type="password" inputmode="numeric">
-  <button id="a_liste">Afficher les codes</button>
+  <h3>Codes d'ouverture</h3>
   <div id="a_msg"></div>
   <ul id="a_noms"></ul>
   <h3>Ajouter ou remplacer un code</h3>
   Nom (ex. Livreur)<input autocomplete="off" id="a_nom" maxlength="20">
   Code (4 à 8 chiffres)<input autocomplete="off" id="a_nv" inputmode="numeric" maxlength="8">
   <button id="a_aj">Enregistrer ce code</button>
-  <h3>Changer le code administrateur</h3>
-  Nouveau code<input autocomplete="off" id="a_adm1" type="password" inputmode="numeric" maxlength="8">
-  Confirmer<input autocomplete="off" id="a_adm2" type="password" inputmode="numeric" maxlength="8">
-  <button id="a_chg">Changer le code administrateur</button>
-  <h3></h3>
-  <button id="a_ret" class="sec">Retour au clavier</button>
+  <p class="note">Le code administrateur se change uniquement dans config.py sur le Pico.</p>
+  <button id="a_ret" class="sec">Quitter l'administration</button>
 </div>
 <script>
 // ================= RÉGLAGES À REMPLIR =================
@@ -100,13 +94,19 @@ if (location.hash.length > 1) {
 if (PARAMS.h.trim()) cfg = Object.assign({}, PARAMS);
 
 const $ = id => document.getElementById(id);
-let code = "", client = null;
+let code = "", client = null, codeEnvoye = "";
 
+let codeAdmin = "", idAttendu = "";   // code admin gardé en mémoire le temps de la session
 function vue(nom){
-  $("main").style.display  = nom === "main"  ? "flex"  : "none";
-  $("form").style.display  = nom === "form"  ? "block" : "none";
+  $("main").style.display  = nom === "main" ? "flex" : "none";
+  $("form").style.display  = nom === "form" || nom === "admin" ? "block" : "none";
   $("admin").style.display = nom === "admin" ? "block" : "none";
+  $("titre_admin").style.display = nom === "admin" ? "block" : "none";
+  if (nom !== "admin") codeAdmin = "";
 }
+// ⚙ n'apparaît que si la page n'est pas connectée au serveur
+// (sinon, les réglages s'ouvrent avec le code administrateur)
+function majRegl(){ $("regl").style.display = (client && client.connected) ? "none" : "block"; }
 function afficherForm(){
   vue("form");
   if (cfg){ $("f_h").value=cfg.h||""; $("f_w").value=cfg.w||"8084"; $("f_u").value=cfg.u||""; $("f_t").value=cfg.t||"portail/maison"; }
@@ -147,9 +147,10 @@ function connecter(){
   client.on("connect", () => {
     $("dispo").textContent = "🟡 Serveur OK, attente du portail…";
     client.subscribe([cfg.t + "/etat", cfg.t + "/dispo", cfg.t + "/admin"]);
+    majRegl();
   });
   client.on("reconnect", () => { $("dispo").textContent = "🔄 Nouvelle tentative : " + url; });
-  client.on("close", () => { if (!client.connected) $("dispo").textContent = "🔴 Serveur injoignable : " + url; });
+  client.on("close", () => { if (!client.connected) $("dispo").textContent = "🔴 Serveur injoignable : " + url; majRegl(); });
   client.on("error", e => { $("dispo").textContent = "🔴 " + e.message; });
   client.on("message", (topic, payload) => {
     const v = payload.toString();
@@ -157,28 +158,36 @@ function connecter(){
     if (topic.endsWith("/dispo")) {
       $("dispo").textContent = v === "en_ligne" ? "🟢 Portail en ligne" : "🔴 Portail hors ligne";
     } else if (v === "ouvert") message("✓ Portail actionné", "#4c4");
-    else if (v === "code_faux") { message("Code faux", "#e55"); msgAdmin("Code administrateur faux", "#e55"); }
-    else if (v === "bloque") { message("Bloqué 5 minutes", "#e95"); msgAdmin("Bloqué 5 minutes", "#e95"); }
+    else if (v === "code_faux") { message("Code faux", "#e55"); idAttendu = ""; }
+    else if (v === "bloque") message("Bloqué 5 minutes", "#e95");
   });
 }
 
-// ================= GESTION DES CODES (administrateur) =================
-// Le Pico ne renvoie que les NOMS, jamais les codes.
+// ================= ADMINISTRATION =================
+// Le Pico reconnaît le code admin et répond sur <topic>/admin avec l'id de la demande.
+// Seule la page qui a fait la demande réagit. Le Pico n'envoie que les NOMS, jamais les codes.
 function msgAdmin(txt, couleur){ $("a_msg").textContent = txt; $("a_msg").style.color = couleur || "#eee"; }
 
 function envoyerAdmin(demande){
-  const codeAdmin = $("a_code").value.trim();
-  if (!codeAdmin) { msgAdmin("Saisis d'abord le code administrateur", "#e95"); return; }
+  if (!codeAdmin) { vue("main"); return; }
   if (!client || !client.connected) { msgAdmin("Pas de connexion", "#e55"); return; }
-  client.publish(cfg.t + "/cmd", JSON.stringify(Object.assign({code: codeAdmin}, demande)));
+  idAttendu = Math.random().toString(16).slice(2, 10);
+  client.publish(cfg.t + "/cmd", JSON.stringify(Object.assign({code: codeAdmin, id: idAttendu}, demande)));
   msgAdmin("Envoi…");
 }
 
 function reponseAdmin(v){
   let r; try { r = JSON.parse(v); } catch(e) { return; }
+  if (!r.id || r.id !== idAttendu) return;       // réponse destinée à une autre page
+  idAttendu = "";
+  if (!codeAdmin) {                               // le code tapé au clavier était le code admin
+    afficherForm(); vue("admin");               // (vue() efface codeAdmin : on le met après)
+    codeAdmin = codeEnvoye; codeEnvoye = "";
+    message("");
+  }
   msgAdmin((r.ok ? "✓ " : "✗ ") + r.msg, r.ok ? "#4c4" : "#e55");
   const ul = $("a_noms"); ul.innerHTML = "";
-  if (!r.noms.length) { const li = document.createElement("li"); li.textContent = "Aucun code en dehors du code administrateur"; ul.appendChild(li); }
+  if (!r.noms.length) { const li = document.createElement("li"); li.textContent = "Aucun code pour l'instant"; ul.appendChild(li); }
   r.noms.forEach(nom => {
     const li = document.createElement("li");
     const span = document.createElement("span"); span.textContent = nom;
@@ -188,26 +197,13 @@ function reponseAdmin(v){
   });
 }
 
-const codeOk = c => /^[0-9]{4,8}$/.test(c);
-
-$("adm").onclick = () => { if ($("admin").style.display === "block") vue("main"); else { vue("admin"); msgAdmin(""); } };
-$("a_ret").onclick = () => { $("a_code").value = ""; vue("main"); };
-$("a_liste").onclick = () => envoyerAdmin({action: "liste"});
+$("a_ret").onclick = () => vue("main");
 $("a_aj").onclick = () => {
   const nom = $("a_nom").value.trim(), nv = $("a_nv").value.trim();
   if (!nom) { msgAdmin("Donne un nom", "#e95"); return; }
-  if (!codeOk(nv)) { msgAdmin("Le code doit faire 4 à 8 chiffres", "#e95"); return; }
+  if (!/^[0-9]{4,8}$/.test(nv)) { msgAdmin("Le code doit faire 4 à 8 chiffres", "#e95"); return; }
   envoyerAdmin({action: "ajouter", nom, nouveau_code: nv});
   $("a_nom").value = ""; $("a_nv").value = "";
-};
-$("a_chg").onclick = () => {
-  const n1 = $("a_adm1").value.trim(), n2 = $("a_adm2").value.trim();
-  if (!codeOk(n1)) { msgAdmin("Le code doit faire 4 à 8 chiffres", "#e95"); return; }
-  if (n1 !== n2) { msgAdmin("Les deux saisies sont différentes", "#e95"); return; }
-  if (!confirm("Changer le code administrateur ? Note-le bien avant de valider.")) return;
-  envoyerAdmin({action: "admin", nouveau_code: n1});
-  $("a_adm1").value = ""; $("a_adm2").value = "";
-  $("a_code").value = n1;  // les actions suivantes utiliseront le nouveau code
 };
 
 document.querySelectorAll(".clavier button").forEach(b => b.onclick = () => {
@@ -216,7 +212,9 @@ document.querySelectorAll(".clavier button").forEach(b => b.onclick = () => {
   else if (t === "OK") {
     if (!code) return;
     if (client && client.connected) {
-      client.publish(cfg.t + "/cmd", JSON.stringify({code}));
+      idAttendu = Math.random().toString(16).slice(2, 10);
+      codeEnvoye = code;
+      client.publish(cfg.t + "/cmd", JSON.stringify({code, id: idAttendu}));
       message("Envoi…");
     } else message("Pas de connexion", "#e55");
     code = "";
@@ -224,6 +222,7 @@ document.querySelectorAll(".clavier button").forEach(b => b.onclick = () => {
   $("ecran").textContent = "●".repeat(code.length);
 });
 
+majRegl();
 if (!cfg || !cfg.h || !cfg.t) afficherForm(); else connecter();
 </script>
 </body>
