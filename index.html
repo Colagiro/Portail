@@ -18,13 +18,21 @@
   .clavier button:active{background:#556}
   #ok{background:#2a6}#eff{background:#a33}
   #regl{position:fixed;top:10px;right:12px;background:none;border:0;color:#888;font-size:22px}
-  #form{display:none;padding:16px;max-width:360px;width:100%;box-sizing:border-box}
-  #form input{width:100%;padding:10px;margin:4px 0 10px;font-size:16px;box-sizing:border-box}
-  #form button{width:100%;padding:12px;font-size:16px;background:#2a6;color:#fff;border:0;border-radius:6px}
+  #adm{position:fixed;top:10px;left:12px;background:none;border:0;color:#888;font-size:22px}
+  #form,#admin{display:none;padding:16px;max-width:360px;width:100%;box-sizing:border-box}
+  #form input,#admin input{width:100%;padding:10px;margin:4px 0 10px;font-size:16px;box-sizing:border-box}
+  #form button,#admin button{width:100%;padding:12px;font-size:16px;background:#2a6;color:#fff;border:0;border-radius:6px}
+  #admin h3{font-size:16px;margin:18px 0 6px;border-top:1px solid #444;padding-top:14px}
+  #admin button.sec{background:#445}
+  #a_msg{min-height:22px;margin:8px 0}
+  #a_noms{list-style:none;padding:0;margin:0}
+  #a_noms li{display:flex;align-items:center;justify-content:space-between;background:#262b33;border-radius:6px;padding:6px 10px;margin:4px 0}
+  #a_noms li button{width:auto;padding:6px 12px;font-size:14px;background:#a33}
 </style>
 </head>
 <body>
 <button id="regl" title="Réglages">⚙</button>
+<button id="adm" title="Gestion des codes">🔑</button>
 <div id="main" style="display:flex;flex-direction:column;align-items:center">
   <h1>Portail</h1>
   <div id="dispo">Connexion…</div>
@@ -45,6 +53,23 @@
   Mot de passe<input autocomplete="off" id="f_p" type="password">
   Topic<input autocomplete="off" id="f_t" placeholder="portail/maison">
   <button id="f_ok">Enregistrer</button>
+</div>
+<div id="admin">
+  <h2>Gestion des codes</h2>
+  Code administrateur<input autocomplete="off" id="a_code" type="password" inputmode="numeric">
+  <button id="a_liste">Afficher les codes</button>
+  <div id="a_msg"></div>
+  <ul id="a_noms"></ul>
+  <h3>Ajouter ou remplacer un code</h3>
+  Nom (ex. Livreur)<input autocomplete="off" id="a_nom" maxlength="20">
+  Code (4 à 8 chiffres)<input autocomplete="off" id="a_nv" inputmode="numeric" maxlength="8">
+  <button id="a_aj">Enregistrer ce code</button>
+  <h3>Changer le code administrateur</h3>
+  Nouveau code<input autocomplete="off" id="a_adm1" type="password" inputmode="numeric" maxlength="8">
+  Confirmer<input autocomplete="off" id="a_adm2" type="password" inputmode="numeric" maxlength="8">
+  <button id="a_chg">Changer le code administrateur</button>
+  <h3></h3>
+  <button id="a_ret" class="sec">Retour au clavier</button>
 </div>
 <script>
 // ================= RÉGLAGES À REMPLIR =================
@@ -77,21 +102,25 @@ if (PARAMS.h.trim()) cfg = Object.assign({}, PARAMS);
 const $ = id => document.getElementById(id);
 let code = "", client = null;
 
+function vue(nom){
+  $("main").style.display  = nom === "main"  ? "flex"  : "none";
+  $("form").style.display  = nom === "form"  ? "block" : "none";
+  $("admin").style.display = nom === "admin" ? "block" : "none";
+}
 function afficherForm(){
-  $("main").style.display="none"; $("form").style.display="block";
+  vue("form");
   if (cfg){ $("f_h").value=cfg.h||""; $("f_w").value=cfg.w||"8084"; $("f_u").value=cfg.u||""; $("f_t").value=cfg.t||"portail/maison"; }
 }
 $("regl").onclick = () => {
-  if ($("form").style.display === "block" && cfg && cfg.h) {
-    $("form").style.display="none"; $("main").style.display="flex";
-  } else afficherForm();
+  if ($("form").style.display === "block" && cfg && cfg.h) vue("main");
+  else afficherForm();
 };
 $("f_ok").onclick = () => {
   const ancien = cfg || {};
   cfg = {h:$("f_h").value.trim(), w:$("f_w").value.trim()||"8084", u:$("f_u").value.trim(),
          p:$("f_p").value || ancien.p || "", t:$("f_t").value.trim()||"portail/maison"};
   ecrireStock(cfg);
-  $("form").style.display="none"; $("main").style.display="flex";
+  vue("main");
   if (client) client.end(true);
   $("dispo").textContent = "Connexion…";
   connecter();
@@ -117,20 +146,69 @@ function connecter(){
   }
   client.on("connect", () => {
     $("dispo").textContent = "🟡 Serveur OK, attente du portail…";
-    client.subscribe([cfg.t + "/etat", cfg.t + "/dispo"]);
+    client.subscribe([cfg.t + "/etat", cfg.t + "/dispo", cfg.t + "/admin"]);
   });
   client.on("reconnect", () => { $("dispo").textContent = "🔄 Nouvelle tentative : " + url; });
   client.on("close", () => { if (!client.connected) $("dispo").textContent = "🔴 Serveur injoignable : " + url; });
   client.on("error", e => { $("dispo").textContent = "🔴 " + e.message; });
   client.on("message", (topic, payload) => {
     const v = payload.toString();
+    if (topic.endsWith("/admin")) { reponseAdmin(v); return; }
     if (topic.endsWith("/dispo")) {
       $("dispo").textContent = v === "en_ligne" ? "🟢 Portail en ligne" : "🔴 Portail hors ligne";
     } else if (v === "ouvert") message("✓ Portail actionné", "#4c4");
-    else if (v === "code_faux") message("Code faux", "#e55");
-    else if (v === "bloque") message("Bloqué 5 minutes", "#e95");
+    else if (v === "code_faux") { message("Code faux", "#e55"); msgAdmin("Code administrateur faux", "#e55"); }
+    else if (v === "bloque") { message("Bloqué 5 minutes", "#e95"); msgAdmin("Bloqué 5 minutes", "#e95"); }
   });
 }
+
+// ================= GESTION DES CODES (administrateur) =================
+// Le Pico ne renvoie que les NOMS, jamais les codes.
+function msgAdmin(txt, couleur){ $("a_msg").textContent = txt; $("a_msg").style.color = couleur || "#eee"; }
+
+function envoyerAdmin(demande){
+  const codeAdmin = $("a_code").value.trim();
+  if (!codeAdmin) { msgAdmin("Saisis d'abord le code administrateur", "#e95"); return; }
+  if (!client || !client.connected) { msgAdmin("Pas de connexion", "#e55"); return; }
+  client.publish(cfg.t + "/cmd", JSON.stringify(Object.assign({code: codeAdmin}, demande)));
+  msgAdmin("Envoi…");
+}
+
+function reponseAdmin(v){
+  let r; try { r = JSON.parse(v); } catch(e) { return; }
+  msgAdmin((r.ok ? "✓ " : "✗ ") + r.msg, r.ok ? "#4c4" : "#e55");
+  const ul = $("a_noms"); ul.innerHTML = "";
+  if (!r.noms.length) { const li = document.createElement("li"); li.textContent = "Aucun code en dehors du code administrateur"; ul.appendChild(li); }
+  r.noms.forEach(nom => {
+    const li = document.createElement("li");
+    const span = document.createElement("span"); span.textContent = nom;
+    const b = document.createElement("button"); b.textContent = "Supprimer";
+    b.onclick = () => { if (confirm("Supprimer le code de " + nom + " ?")) envoyerAdmin({action: "supprimer", nom}); };
+    li.appendChild(span); li.appendChild(b); ul.appendChild(li);
+  });
+}
+
+const codeOk = c => /^[0-9]{4,8}$/.test(c);
+
+$("adm").onclick = () => { if ($("admin").style.display === "block") vue("main"); else { vue("admin"); msgAdmin(""); } };
+$("a_ret").onclick = () => { $("a_code").value = ""; vue("main"); };
+$("a_liste").onclick = () => envoyerAdmin({action: "liste"});
+$("a_aj").onclick = () => {
+  const nom = $("a_nom").value.trim(), nv = $("a_nv").value.trim();
+  if (!nom) { msgAdmin("Donne un nom", "#e95"); return; }
+  if (!codeOk(nv)) { msgAdmin("Le code doit faire 4 à 8 chiffres", "#e95"); return; }
+  envoyerAdmin({action: "ajouter", nom, nouveau_code: nv});
+  $("a_nom").value = ""; $("a_nv").value = "";
+};
+$("a_chg").onclick = () => {
+  const n1 = $("a_adm1").value.trim(), n2 = $("a_adm2").value.trim();
+  if (!codeOk(n1)) { msgAdmin("Le code doit faire 4 à 8 chiffres", "#e95"); return; }
+  if (n1 !== n2) { msgAdmin("Les deux saisies sont différentes", "#e95"); return; }
+  if (!confirm("Changer le code administrateur ? Note-le bien avant de valider.")) return;
+  envoyerAdmin({action: "admin", nouveau_code: n1});
+  $("a_adm1").value = ""; $("a_adm2").value = "";
+  $("a_code").value = n1;  // les actions suivantes utiliseront le nouveau code
+};
 
 document.querySelectorAll(".clavier button").forEach(b => b.onclick = () => {
   const t = b.textContent;
